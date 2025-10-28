@@ -37,19 +37,65 @@ jobs:
       - name: Run tests with coverage
         run: |
           echo "Running tests and checking coverage..."
-          npm run test -- --watch=false --code-coverage || true
-          echo "Extracting coverage percentage..."
-          COVERAGE=$(grep -Po 'All files[^|]*\|\s*\K[0-9]+(?=%)' coverage/lcov-report/index.html | head -1)
+          echo "⚠️ Both tests must pass AND coverage must be ≥80% for deployment to proceed"
+          
+          # Run tests with coverage and capture exit code
+          npm run test:coverage
+          TEST_EXIT_CODE=$?
+          
+          echo "Extracting coverage percentage from Jest output..."
+          
+          # Extract coverage from lcov.info file (most reliable method)
+          if [ -f "coverage/lcov.info" ]; then
+            # Count total lines found and hit
+            LINES_FOUND=$(grep "^LF:" coverage/lcov.info | awk -F: '{sum += $2} END {print sum}')
+            LINES_HIT=$(grep "^LH:" coverage/lcov.info | awk -F: '{sum += $2} END {print sum}')
+            
+            if [ "$LINES_FOUND" -gt 0 ]; then
+              COVERAGE=$(awk "BEGIN {printf \"%.0f\", ($LINES_HIT/$LINES_FOUND)*100}")
+            else
+              COVERAGE=0
+            fi
+            echo "Coverage calculation: $LINES_HIT hit lines / $LINES_FOUND total lines"
+          else
+            # Fallback: Extract from HTML report  
+            if [ -f "coverage/index.html" ]; then
+              COVERAGE=$(grep -o '[0-9]\+%' coverage/index.html | head -1 | sed 's/%//')
+            else
+              COVERAGE=0
+            fi
+          fi
+          
           if [ -z "$COVERAGE" ]; then
             echo "Could not detect coverage, assuming 0%."
             COVERAGE=0
           fi
-          echo "Detected coverage: $COVERAGE%"
+          
+          echo "📊 Detected coverage: $COVERAGE%"
+          echo "🧪 Test exit code: $TEST_EXIT_CODE"
+          
+          # Check both conditions
+          DEPLOYMENT_BLOCKED=false
+          
+          if [ "$TEST_EXIT_CODE" -ne 0 ]; then
+            echo "❌ Tests failed (exit code: $TEST_EXIT_CODE). Deployment cancelled."
+            DEPLOYMENT_BLOCKED=true
+          else
+            echo "✅ All tests passed successfully."
+          fi
+          
           if [ "$COVERAGE" -lt 80 ]; then
             echo "❌ Coverage ($COVERAGE%) is below 80%. Deployment cancelled."
+            DEPLOYMENT_BLOCKED=true
+          else
+            echo "✅ Coverage ($COVERAGE%) is sufficient."
+          fi
+          
+          if [ "$DEPLOYMENT_BLOCKED" = true ]; then
+            echo "🚫 Deployment blocked due to failing tests or insufficient coverage."
             exit 1
           else
-            echo "✅ Coverage ($COVERAGE%) is sufficient. Continuing deployment..."
+            echo "🎉 All checks passed! Proceeding with deployment..."
           fi
 
       - name: Build Angular project
@@ -74,4 +120,4 @@ jobs:
         run: |
           echo "🚀 Deployment successful!"
           echo "📄 Your Angular app is now live at: ${{ steps.deployment.outputs.page_url }}"
-          echo "🎉 Coverage validation passed and deployment completed!"
+          echo "✅ All tests passed and coverage ≥80% - deployment completed!"
